@@ -34,24 +34,57 @@ const adminRoutes = require('./routes/adminRoutes');
 const admissionRoutes = require('./routes/admissionRoutes');
 const courseRoutes = require('./routes/courseRoutes');
 
-connectDB();
-
 const app = express();
 
-// CORS: allow the configured frontend origin(s) only.
-const allowedOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173')
-  .split(',')
-  .map((o) => o.trim());
+// ---- CORS -----------------------------------------------------------------
+// CLIENT_ORIGIN can hold one or more comma-separated frontend URLs, e.g.
+//   CLIENT_ORIGIN=https://titan-lms-omega.vercel.app,https://www.mysite.com
+// Trailing slashes are ignored. localhost is always allowed for development.
+// Use CLIENT_ORIGIN=* to allow every origin (not recommended for production).
+const normalize = (o) => String(o || '').trim().replace(/\/+$/, '');
+// Always-allowed frontends, so login works even if CLIENT_ORIGIN is missing
+// or was changed without a redeploy. Add more via CLIENT_ORIGIN.
+const BUILT_IN_ORIGINS = ['http://localhost:5173', 'https://titan-lms-omega.vercel.app'];
+const allowedOrigins = [
+  ...BUILT_IN_ORIGINS,
+  ...(process.env.CLIENT_ORIGIN || '').split(',').map(normalize).filter(Boolean),
+];
 
-app.use(
-  cors({
-    origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
-      callback(new Error('Not allowed by CORS'));
-    },
-    credentials: true,
-  })
-);
+const isAllowedOrigin = (origin) => {
+  if (!origin) return true; // same-origin / curl / server-to-server
+  const o = normalize(origin);
+  if (allowedOrigins.includes('*') || allowedOrigins.includes(o)) return true;
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o);
+};
+
+const corsOptions = {
+  // Return false (not an Error) for unknown origins so the browser gets a
+  // clean CORS refusal instead of a 500 with no headers at all.
+  origin: (origin, callback) => callback(null, isAllowedOrigin(origin)),
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'],
+  optionsSuccessStatus: 204,
+};
+
+// CORS must run before everything else so even error responses carry headers.
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
+
+// ---- Database -------------------------------------------------------------
+// Awaited per request: on Vercel (serverless) there is no long-lived process
+// to connect once at boot. A failure returns a JSON error (with CORS headers)
+// instead of crashing the function.
+app.use(async (req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    console.error(`MongoDB connection error: ${err.message}`);
+    res.status(503).json({ success: false, message: 'Database is not reachable right now. Check MONGO_URI and Atlas network access.' });
+  }
+});
 
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true }));
@@ -61,7 +94,7 @@ if (process.env.NODE_ENV !== 'production') {
 }
 
 app.get('/api/health', (req, res) => {
-  res.json({ success: true, message: 'Titan LMS API is running', time: new Date().toISOString() });
+  res.json({ success: true, message: 'Titan LMS API is running', cors: 'v2', allowedOrigins, time: new Date().toISOString() });
 });
 
 app.use('/api/auth', authRoutes);
@@ -98,9 +131,13 @@ app.use('/api/courses', courseRoutes);
 app.use(notFound);
 app.use(errorHandler);
 
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-  console.log(`Titan LMS backend running on port ${PORT} [${process.env.NODE_ENV || 'development'}]`);
-});
+// Vercel imports `app` as a serverless handler, so only listen when the file
+// is started directly (local dev / Render / Railway).
+if (!process.env.VERCEL) {
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => {
+    console.log(`Titan LMS backend running on port ${PORT} [${process.env.NODE_ENV || 'development'}]`);
+  });
+}
 
 module.exports = app;
