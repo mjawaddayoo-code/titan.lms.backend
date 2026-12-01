@@ -1,0 +1,10 @@
+const express = require('express');
+const router = express.Router();
+const { createInquiry, listInquiries, updateInquiry, deleteInquiry } = require('../controllers/contactInquiryController');
+const { protect } = require('../middleware/authMiddleware');
+const { authorize } = require('../middleware/roleMiddleware');
+router.post('/', createInquiry);
+router.get('/', protect, authorize('admin'), listInquiries);
+router.patch('/:id', protect, authorize('admin'), updateInquiry);
+router.delete('/:id', protect, authorize('admin'), deleteInquiry);
+module.exports = router;

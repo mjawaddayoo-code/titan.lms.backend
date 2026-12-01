@@ -1,0 +1,10 @@
+const router = require('express').Router();
+const { publicCourses, submitApplication, listApplications, reviewApplication, resendCredentials } = require('../controllers/admissionController');
+const { protect } = require('../middleware/authMiddleware');
+const { authorize } = require('../middleware/roleMiddleware');
+router.get('/courses', publicCourses);
+router.post('/applications', submitApplication);
+router.get('/applications', protect, authorize('admin', 'receptionist'), listApplications);
+router.patch('/applications/:id/review', protect, authorize('admin', 'receptionist'), reviewApplication);
+router.post('/applications/:id/resend-credentials', protect, authorize('admin', 'receptionist'), resendCredentials);
+module.exports = router;
